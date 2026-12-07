@@ -1,0 +1,200 @@
+package com.app.radioapp
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+
+private val PLACEHOLDER_TRACK = Track(title = "—", artist = "—", album = "—")
+
+@Composable
+fun StationScreen(
+    stationId: String,
+    viewModel: StationViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LaunchedEffect(stationId) { viewModel.load(stationId) }
+
+    val station by viewModel.station.collectAsState()
+    val status by viewModel.status.collectAsState()
+    val track by viewModel.track.collectAsState()
+    val recentTracks by viewModel.recentTracks.collectAsState()
+    val isAudioPlaying by viewModel.isAudioPlaying.collectAsState()
+    val isAudioBuffering by viewModel.isAudioBuffering.collectAsState()
+    val playlists by viewModel.playlists.collectAsState()
+    val defaults by viewModel.defaults.collectAsState()
+    val saveStatus by viewModel.saveStatus.collectAsState()
+    val playStatus by viewModel.playStatus.collectAsState()
+    val lyrics by viewModel.lyrics.collectAsState()
+    val lyricsLoading by viewModel.lyricsLoading.collectAsState()
+
+    var showRecent by remember { mutableStateOf(false) }
+
+    val displayTrack = track ?: PLACEHOLDER_TRACK
+
+    LazyColumn(modifier = modifier.fillMaxSize()) {
+        item { AppHeader(logo = station?.name ?: "…", onBack = onBack) }
+
+        item {
+            StationTrackCard(
+                track = displayTrack,
+                hasRealTrack = track != null,
+                status = status,
+                isAudioPlaying = isAudioPlaying,
+                isAudioBuffering = isAudioBuffering,
+                onToggleAudio = { viewModel.toggleAudio() },
+                playlists = playlists,
+                defaults = defaults,
+                saveStatus = saveStatus,
+                playStatus = playStatus,
+                stationId = stationId,
+                onPrepareSave = { viewModel.prepareSaveDialog() },
+                onSave = { playlistId, remember ->
+                    track?.let { viewModel.saveTrackToPlaylist(it, playlistId, remember) }
+                },
+                onResetSave = { viewModel.resetSaveStatus() },
+                onPlaySpotify = { track?.let { viewModel.playTrackOnSpotify(it) } }
+            )
+        }
+
+        item {
+            LyricsPanel(
+                lyrics = lyrics,
+                loading = lyricsLoading,
+                endsAt = track?.ends_at
+            )
+        }
+
+        if (recentTracks.isNotEmpty()) {
+            item {
+                TextButton(onClick = { showRecent = !showRecent }) {
+                    Text(if (showRecent) "▲ Hide recent" else "▼ Recently played · ${recentTracks.size} tracks")
+                }
+            }
+            if (showRecent) {
+                items(recentTracks.chunked(2)) { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { t ->
+                            Box(modifier = Modifier.weight(1f)) {
+                                RecentTrackCard(
+                                    track = t,
+                                    stationId = stationId,
+                                    playlists = playlists,
+                                    defaults = defaults,
+                                    saveStatus = saveStatus,
+                                    onPrepareSave = { viewModel.prepareSaveDialog() },
+                                    onSave = { playlistId, remember ->
+                                        viewModel.saveTrackToPlaylist(t, playlistId, remember)
+                                    },
+                                    onResetSave = { viewModel.resetSaveStatus() }
+                                )
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StationTrackCard(
+    track: Track,
+    hasRealTrack: Boolean,
+    status: StationViewModel.RecognitionStatus,
+    isAudioPlaying: Boolean,
+    isAudioBuffering: Boolean,
+    onToggleAudio: () -> Unit,
+    playlists: List<Playlist>,
+    defaults: Map<String, String>,
+    saveStatus: SaveStatus,
+    playStatus: PlayStatus,
+    stationId: String,
+    onPrepareSave: () -> Unit,
+    onSave: (String, Boolean) -> Unit,
+    onResetSave: () -> Unit,
+    onPlaySpotify: () -> Unit
+) {
+    val label = when (status) {
+        StationViewModel.RecognitionStatus.Recognizing -> "Recognizing..."
+        StationViewModel.RecognitionStatus.Retrying    -> "Retrying..."
+        StationViewModel.RecognitionStatus.Idle        -> "Press play to start"
+        StationViewModel.RecognitionStatus.Failed      -> "Recognition failed"
+        StationViewModel.RecognitionStatus.RateLimit   -> "Daily limit reached"
+        StationViewModel.RecognitionStatus.Playing     -> "Now playing"
+    }
+
+    Card(modifier = Modifier.fillMaxWidth().padding(16.dp), shape = RoundedCornerShape(16.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Box(
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable(enabled = !isAudioBuffering, onClick = onToggleAudio),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    track.image != null -> AsyncImage(
+                        model = track.image, contentDescription = track.title,
+                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
+                    )
+                    hasRealTrack && track.track_uri == null ->
+                        Text("Not on Spotify", style = MaterialTheme.typography.labelMedium)
+                    else -> Text("♪", style = MaterialTheme.typography.displayMedium)
+                }
+
+                if (isAudioBuffering) {
+                    Box(
+                        modifier = Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("⏳", style = MaterialTheme.typography.displayMedium, color = Color.White.copy(alpha = 0.9f))
+                    }
+                } else if (!isAudioPlaying) {
+                    Box(
+                        modifier = Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("▶", style = MaterialTheme.typography.displayLarge, color = Color.White.copy(alpha = 0.9f))
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+
+            ProgressBar(startsAt = track.starts_at, endsAt = track.ends_at)
+            Spacer(Modifier.height(8.dp))
+
+            TrackInfoButtons(track = track)
+            Spacer(Modifier.height(12.dp))
+
+            if (hasRealTrack) {
+                SpotifyActions(
+                    track = track, stationId = stationId,
+                    playlists = playlists, defaults = defaults,
+                    saveStatus = saveStatus, playStatus = playStatus,
+                    onPrepareSave = onPrepareSave, onSave = onSave,
+                    onResetSave = onResetSave, onPlay = onPlaySpotify
+                )
+            }
+        }
+    }
+}
