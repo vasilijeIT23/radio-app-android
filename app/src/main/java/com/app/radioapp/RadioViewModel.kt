@@ -17,33 +17,17 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.flow.asStateFlow
 import android.net.Uri
+import android.os.SystemClock
 import androidx.media3.common.MediaMetadata
 import kotlin.time.Duration.Companion.milliseconds
 
-
-private val STREAM_URLS = mapOf(
-    "FIP"                to "https://icecast.radiofrance.fr/fip-midfi.mp3",
-    "FIP_ROCK"           to "https://icecast.radiofrance.fr/fiprock-midfi.mp3",
-    "FIP_JAZZ"           to "https://icecast.radiofrance.fr/fipjazz-midfi.mp3",
-    "FIP_GROOVE"         to "https://icecast.radiofrance.fr/fipgroove-midfi.mp3",
-    "FIP_WORLD"          to "https://icecast.radiofrance.fr/fipworld-midfi.mp3",
-    "FIP_REGGAE"         to "https://icecast.radiofrance.fr/fipreggae-midfi.mp3",
-    "FIP_ELECTRO"        to "https://icecast.radiofrance.fr/fipelectro-midfi.mp3",
-    "FIP_METAL"          to "https://icecast.radiofrance.fr/fipmetal-midfi.mp3",
-    "FIP_POP"            to "https://icecast.radiofrance.fr/fippop-midfi.mp3",
-    "FIP_HIP_HOP"        to "https://icecast.radiofrance.fr/fiphiphop-midfi.mp3",
-    "FIP_CULTES"         to "https://icecast.radiofrance.fr/fipcultes-midfi.mp3",
-    "FIP_NOUVEAUTES"     to "https://icecast.radiofrance.fr/fipnouveautes-midfi.mp3",
-    "FIP_SACREFRANCAIS"  to "https://icecast.radiofrance.fr/fipsacrefrancais-midfi.mp3",
-)
-
-
-class RadioViewModel(application: Application) : AndroidViewModel(application) {
+/** The screen of one Radio France brand (FIP, France Musique): its channels and player */
+open class RadioViewModel(application: Application, val brand: RadioFranceBrand) : AndroidViewModel(application) {
 
     private val _stations = MutableStateFlow<List<Station>>(emptyList())
     val stations: StateFlow<List<Station>> = _stations
 
-    private val _currentStation = MutableStateFlow("FIP_CULTES")
+    private val _currentStation = MutableStateFlow(brand.firstStation)
     val currentStation: StateFlow<String> = _currentStation
 
     private val _track = MutableStateFlow<Track?>(null)
@@ -73,17 +57,24 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     private val _recentTracks = MutableStateFlow<List<Track>>(emptyList())
     val recentTracks: StateFlow<List<Track>> = _recentTracks
 
-    private val _lyrics = MutableStateFlow<String?>(null)
-    val lyrics: StateFlow<String?> = _lyrics
+    // Lyrics of the song on screen; a newer song cancels the older request
+    private val lyricsLoader = LyricsLoader(viewModelScope)
+    val lyrics: StateFlow<String?> = lyricsLoader.lyrics
+    val syncedLyrics: StateFlow<String?> = lyricsLoader.synced
+    val lyricsLoading: StateFlow<Boolean> = lyricsLoader.loading
 
-    private val _lyricsLoading = MutableStateFlow(false)
-    val lyricsLoading: StateFlow<Boolean> = _lyricsLoading
+    // When the audio you hear went out live, for the timed lyrics. All the
+    // brand's channels share one remembered delay.
+    val listenClock = ListenClock(application).apply { useStation(brand.id) }
 
     private var currentStreamUrl: String? = null
 
     private var pollJob: Job? = null
 
     private var controller: MediaController? = null
+
+    // When playback was paused, to start again at the live point after long pauses
+    private var pausedAt: Long? = null
 
     init {
         connectController()
@@ -106,26 +97,34 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
         controllerFuture.addListener(
-            { controller = controllerFuture.get() },
+            {
+                controller = controllerFuture.get()
+                listenClock.attach(controller)
+                // The first station was chosen before the player was reachable
+                if (_isPlaying.value) playStream(_currentStation.value)
+            },
             ContextCompat.getMainExecutor(context)
         )
     }
 
     private fun playStream(stationId: String) {
-        val url = STREAM_URLS[stationId] ?: return
+        val url = brand.streams[stationId] ?: return
         currentStreamUrl = url
-        controller?.apply {
-            setMediaItem(buildMediaItem(url, null))
-            prepare()
-            playWhenReady = true
+        controller?.let { c ->
+            c.setMediaItem(buildMediaItem(url, _track.value))
+            c.prepare()
+            c.playWhenReady = true
+            listenClock.streamOpened()
         }
+        pausedAt = null
         _isPlaying.value = true
     }
 
     private fun loadStations() {
         viewModelScope.launch {
             try {
-                _stations.value = ApiClient.api.getStations()
+                // Only channels we have a stream for can be played
+                _stations.value = ApiClient.api.getStations(brand.id).filter { it.id in brand.streams }
             } catch (e: Exception) {
                 println("Failed to load stations: ${e.message}")
             }
@@ -136,6 +135,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         _currentStation.value = stationId
         _loading.value = true
         _track.value = null
+        lyricsLoader.clear()
         loadRecentAll()
         loadRecentTracks(stationId)
 
@@ -150,14 +150,24 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         pollJob = viewModelScope.launch { pollLoop(stationId) }
     }
 
+    /** Ask the server for the current song now, instead of waiting for the next check */
+    fun refreshNow() {
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch { pollLoop(_currentStation.value) }
+    }
+
     fun togglePlayback() {
         val c = controller ?: return
-        if (c.isPlaying) {
+        if (c.playWhenReady) {
             c.pause()
             _isPlaying.value = false
-        } else {
+            pausedAt = SystemClock.elapsedRealtime()
+        } else if (resumesInPlace(pausedAt, c)) {
             c.play()
+            pausedAt = null
             _isPlaying.value = true
+        } else {
+            playStream(_currentStation.value)
         }
     }
 
@@ -165,13 +175,13 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         while (true) {
             try {
                 val newTrack = ApiClient.api.getLiveTrack(stationId)
-                val titleChanged = newTrack.title != _track.value?.title
+                val titleChanged = songKey(newTrack) != songKey(_track.value)
                 _track.value = newTrack
                 currentStreamUrl?.let { url -> controller?.replaceMediaItem(0, buildMediaItem(url, newTrack)) }
                 _loading.value = false
 
                 if (titleChanged) {
-                    fetchLyrics(newTrack)
+                    lyricsLoader.load(newTrack)
                 }
 
                 val endsAt = newTrack.ends_at
@@ -182,6 +192,11 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     delay(30000.milliseconds)
                 }
             } catch (e: Exception) {
+                // No song on air (talk, a whole concert): say so instead of
+                // "Loading..." for as long as it lasts
+                if (e is retrofit2.HttpException && e.code() == 404 && _track.value == null) {
+                    _loading.value = false
+                }
                 println("Poll error: ${e.message}")
                 delay(15000.milliseconds)
             }
@@ -236,7 +251,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 val res = ApiClient.api.saveTrack(
                     SaveBody(track.title ?: "", track.artist ?: "", playlistId)
                 )
-                _saveStatus.value = if (res.saved) SaveStatus.Saved else SaveStatus.Error
+                _saveStatus.value = if (res.saved) SaveStatus.Saved else SaveStatus.NotFound
             } catch (e: Exception) {
                 _saveStatus.value = SaveStatus.Error
             }
@@ -259,29 +274,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun fetchLyrics(track: Track) {
-        val title = track.title
-        val artist = track.artist
-        if (title.isNullOrBlank() || artist.isNullOrBlank()) {
-            _lyrics.value = null
-            return
-        }
-
-        viewModelScope.launch {
-            _lyricsLoading.value = true
-            _lyrics.value = null
-            try {
-                val response = ApiClient.api.getLyrics(title, artist)
-                _lyrics.value = response.lyrics
-            } catch (e: Exception) {
-                println("Lyrics fetch failed: ${e.message}")
-                _lyrics.value = null
-            } finally {
-                _lyricsLoading.value = false
-            }
-        }
-    }
-
     private fun buildMediaItem(url: String, track: Track?): MediaItem {
         val metadata = MediaMetadata.Builder()
             .setTitle(track?.title ?: "")
@@ -291,3 +283,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         return MediaItem.Builder().setUri(url).setMediaMetadata(metadata).build()
     }
 }
+
+class FipViewModel(application: Application) : RadioViewModel(application, FIP_BRAND)
+
+class FranceMusiqueViewModel(application: Application) : RadioViewModel(application, FRANCE_MUSIQUE_BRAND)

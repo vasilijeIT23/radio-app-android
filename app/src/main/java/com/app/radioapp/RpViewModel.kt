@@ -3,6 +3,7 @@ package com.app.radioapp
 import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -54,14 +55,21 @@ class RpViewModel(application: Application) : AndroidViewModel(application) {
     private val _playStatus = MutableStateFlow(PlayStatus.Idle)
     val playStatus: StateFlow<PlayStatus> = _playStatus
 
-    private val _lyrics = MutableStateFlow<String?>(null)
-    val lyrics: StateFlow<String?> = _lyrics
+    // Lyrics of the song on screen; a newer song cancels the older request
+    private val lyricsLoader = LyricsLoader(viewModelScope)
+    val lyrics: StateFlow<String?> = lyricsLoader.lyrics
+    val syncedLyrics: StateFlow<String?> = lyricsLoader.synced
+    val lyricsLoading: StateFlow<Boolean> = lyricsLoader.loading
 
-    private val _lyricsLoading = MutableStateFlow(false)
-    val lyricsLoading: StateFlow<Boolean> = _lyricsLoading
+    // When the audio you hear went out live, for the timed lyrics. All Radio
+    // Paradise channels share one remembered delay.
+    val listenClock = ListenClock(application).apply { useStation("RP") }
 
     private var pollJob: Job? = null
     private var controller: MediaController? = null
+
+    // When playback was paused, to start again at the live point after long pauses
+    private var pausedAt: Long? = null
 
     init {
         connectController()
@@ -75,6 +83,7 @@ class RpViewModel(application: Application) : AndroidViewModel(application) {
         controllerFuture.addListener(
             {
                 controller = controllerFuture.get()
+                listenClock.attach(controller)
                 // Channels may already be loaded by now — start playing if so
                 _channels.value.find { it.chan == _currentChan.value }?.let { playChannel(it) }
             },
@@ -98,7 +107,7 @@ class RpViewModel(application: Application) : AndroidViewModel(application) {
         _currentChan.value = chan
         _loading.value = true
         _track.value = null
-        _lyrics.value = null
+        lyricsLoader.clear()
 
         loadRecentTracks(chan)
         loadRecentAll()
@@ -114,6 +123,8 @@ class RpViewModel(application: Application) : AndroidViewModel(application) {
         c.setMediaItem(buildMediaItem(channel, _track.value))
         c.prepare()
         c.playWhenReady = true
+        listenClock.streamOpened()
+        pausedAt = null
         _isPlaying.value = true
     }
 
@@ -126,14 +137,24 @@ class RpViewModel(application: Application) : AndroidViewModel(application) {
         return MediaItem.Builder().setUri(channel.stream_url).setMediaMetadata(metadata).build()
     }
 
+    /** Ask the server for the current song now, instead of waiting for the next check */
+    fun refreshNow() {
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch { pollLoop(_currentChan.value) }
+    }
+
     fun togglePlayback() {
         val c = controller ?: return
-        if (c.isPlaying) {
+        if (c.playWhenReady) {
             c.pause()
             _isPlaying.value = false
-        } else {
+            pausedAt = SystemClock.elapsedRealtime()
+        } else if (resumesInPlace(pausedAt, c)) {
             c.play()
+            pausedAt = null
             _isPlaying.value = true
+        } else {
+            _channels.value.find { it.chan == _currentChan.value }?.let { playChannel(it) }
         }
     }
 
@@ -141,12 +162,12 @@ class RpViewModel(application: Application) : AndroidViewModel(application) {
         while (true) {
             try {
                 val newTrack = ApiClient.api.getRpLive(chan)
-                val titleChanged = _track.value?.title != newTrack.title
+                val titleChanged = songKey(newTrack) != songKey(_track.value)
                 _track.value = newTrack
                 _loading.value = false
 
                 if (titleChanged) {
-                    fetchLyrics(newTrack)
+                    lyricsLoader.load(newTrack)
                     loadRecentTracks(chan)
                     _channels.value.find { it.chan == chan }?.let { ch ->
                         controller?.replaceMediaItem(0, buildMediaItem(ch, newTrack))
@@ -185,21 +206,6 @@ class RpViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun fetchLyrics(track: Track) {
-        viewModelScope.launch {
-            _lyrics.value = null
-            _lyricsLoading.value = true
-            try {
-                _lyrics.value = ApiClient.api.getLyrics(
-                    track.title ?: "", track.artist ?: ""
-                ).lyrics
-            } catch (e: Exception) {
-                _lyrics.value = null
-            }
-            _lyricsLoading.value = false
-        }
-    }
-
     // ── Spotify actions ─────────────────────────────────────────────
     fun prepareSaveDialog() {
         viewModelScope.launch {
@@ -226,7 +232,7 @@ class RpViewModel(application: Application) : AndroidViewModel(application) {
                 val res = ApiClient.api.saveTrack(
                     SaveBody(track.title ?: "", track.artist ?: "", playlistId)
                 )
-                _saveStatus.value = if (res.saved) SaveStatus.Saved else SaveStatus.Error
+                _saveStatus.value = if (res.saved) SaveStatus.Saved else SaveStatus.NotFound
             } catch (e: Exception) {
                 _saveStatus.value = SaveStatus.Error
             }

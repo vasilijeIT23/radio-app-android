@@ -217,7 +217,7 @@ class BeogradViewModel(application: Application) : AndroidViewModel(application)
                     _defaults.value = _defaults.value + (stationId to playlistId)
                 }
                 val res = ApiClient.api.saveTrack(SaveBody(track.title ?: "", track.artist ?: "", playlistId))
-                _saveStatus.value = if (res.saved) SaveStatus.Saved else SaveStatus.Error
+                _saveStatus.value = if (res.saved) SaveStatus.Saved else SaveStatus.NotFound
             } catch (e: Exception) {
                 _saveStatus.value = SaveStatus.Error
             }
@@ -258,7 +258,7 @@ class BeogradViewModel(application: Application) : AndroidViewModel(application)
             _lyricsLoading.value = true
             _lyrics.value = null
             try {
-                val response = ApiClient.api.getLyrics(title, artist)
+                val response = ApiClient.api.getLyrics(title, artist, null)
                 _lyrics.value = response.lyrics
             } catch (e: Exception) {
                 println("Lyrics fetch failed: ${e.message}")

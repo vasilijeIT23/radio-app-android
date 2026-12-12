@@ -2,17 +2,13 @@ package com.app.radioapp
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun RecentTrackCard(
@@ -23,34 +19,34 @@ fun RecentTrackCard(
     saveStatus: SaveStatus,
     onPrepareSave: () -> Unit,
     onSave: (String, Boolean) -> Unit,
-    onResetSave: () -> Unit
+    onResetSave: () -> Unit,
+    // The card's own colour. Only this changes in the Recently played panel,
+    // where it is see-through; everything on the card keeps its colours.
+    background: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    // Where it was heard, kept with the song if it is liked
+    stationName: String? = null,
 ) {
-    Card(shape = RoundedCornerShape(12.dp)) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            Box(
-                modifier = Modifier.fillMaxWidth().aspectRatio(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                if (track.image != null) {
-                    AsyncImage(
-                        model = track.image, contentDescription = track.title,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop
-                    )
-                } else { Text("♪") }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(ButtonShape)
+            .background(background)
+    ) {
+        Cover(track, Modifier.fillMaxWidth().aspectRatio(1f), noteSize = 32.sp)
+        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            TrackInfoButtons(track = track, vertical = true, small = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                SaveButton(
+                    track = track, stationId = stationId,
+                    playlists = playlists, defaults = defaults, saveStatus = saveStatus,
+                    onPrepareSave = onPrepareSave,
+                    onSave = { _, playlistId, remember -> onSave(playlistId, remember) },
+                    onResetSave = onResetSave,
+                    height = 36.dp,
+                    modifier = Modifier.weight(1f)
+                )
+                LikeButton(track, stationId, stationName, size = 36.dp)
             }
-            Spacer(Modifier.height(6.dp))
-            TrackInfoButtons(track = track, vertical = true)
-            Spacer(Modifier.height(6.dp))
-            SpotifyActions(
-                track = track, stationId = stationId,
-                playlists = playlists, defaults = defaults,
-                saveStatus = saveStatus, playStatus = PlayStatus.Idle,
-                onPrepareSave = onPrepareSave, onSave = onSave,
-                onResetSave = onResetSave, onPlay = {},
-                showPlayButton = false
-            )
         }
     }
 }

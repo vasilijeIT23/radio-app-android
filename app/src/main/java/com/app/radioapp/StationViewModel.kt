@@ -58,11 +58,15 @@ class StationViewModel(application: Application) : AndroidViewModel(application)
     private val _playStatus = MutableStateFlow(PlayStatus.Idle)
     val playStatus: StateFlow<PlayStatus> = _playStatus
 
-    private val _lyrics = MutableStateFlow<String?>(null)
-    val lyrics: StateFlow<String?> = _lyrics
+    // Lyrics of the song on screen; a newer song cancels the older request
+    private val lyricsLoader = LyricsLoader(viewModelScope)
+    val lyrics: StateFlow<String?> = lyricsLoader.lyrics
+    val syncedLyrics: StateFlow<String?> = lyricsLoader.synced
+    val lyricsLoading: StateFlow<Boolean> = lyricsLoader.loading
 
-    private val _lyricsLoading = MutableStateFlow(false)
-    val lyricsLoading: StateFlow<Boolean> = _lyricsLoading
+    // When the audio you hear went out live, for the timed lyrics; each
+    // station remembers its own delay
+    val listenClock = ListenClock(application)
 
     private var recognizeJob: Job? = null
     private var failureCount = 0
@@ -77,6 +81,7 @@ class StationViewModel(application: Application) : AndroidViewModel(application)
     fun load(id: String) {
         if (stationId == id) return
         stationId = id
+        listenClock.useStation(id)
         viewModelScope.launch {
             try {
                 _station.value = ApiClient.api.getCustomStations().find { it.id == id }
@@ -92,7 +97,10 @@ class StationViewModel(application: Application) : AndroidViewModel(application)
         val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
         controllerFuture.addListener(
-            { controller = controllerFuture.get() },
+            {
+                controller = controllerFuture.get()
+                listenClock.attach(controller)
+            },
             ContextCompat.getMainExecutor(context)
         )
     }
@@ -120,6 +128,7 @@ class StationViewModel(application: Application) : AndroidViewModel(application)
         _isAudioBuffering.value = true
         c.setMediaItem(buildMediaItem(st, _track.value))
         c.prepare()
+        listenClock.streamOpened()
 
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -161,7 +170,16 @@ class StationViewModel(application: Application) : AndroidViewModel(application)
         _status.value = RecognitionStatus.Idle
     }
 
-    private suspend fun recognize(isRetry: Boolean) {
+    /** Recognise the song again now, without waiting for the next scheduled check */
+    fun recognizeNow() {
+        if (_station.value == null) return
+        failureCount = 0
+        recognizeJob?.cancel()
+        val keepGoing = _isAudioPlaying.value
+        recognizeJob = viewModelScope.launch { recognize(isRetry = false, keepGoing = keepGoing) }
+    }
+
+    private suspend fun recognize(isRetry: Boolean, keepGoing: Boolean = true) {
         val id = stationId ?: return
         _status.value = if (isRetry) RecognitionStatus.Retrying else RecognitionStatus.Recognizing
 
@@ -179,6 +197,10 @@ class StationViewModel(application: Application) : AndroidViewModel(application)
                     _status.value = RecognitionStatus.Failed
                     return
                 }
+                if (!keepGoing) {
+                    _status.value = if (_track.value != null) RecognitionStatus.Playing else RecognitionStatus.Failed
+                    return
+                }
                 _status.value = if (_track.value != null) RecognitionStatus.Playing else RecognitionStatus.Retrying
                 scheduleRetry(RETRY_DELAY_MS, isRetry = true)
                 return
@@ -186,13 +208,13 @@ class StationViewModel(application: Application) : AndroidViewModel(application)
 
             failureCount = 0
             val newTrack = res.track
-            val titleChanged = _track.value?.title != newTrack.title
+            val titleChanged = songKey(newTrack) != songKey(_track.value)
             _track.value = newTrack
             _status.value = RecognitionStatus.Playing
 
             if (titleChanged) {
                 loadRecentTracks()
-                fetchLyrics(newTrack)
+                lyricsLoader.load(newTrack)
                 _station.value?.let { st ->
                     controller?.replaceMediaItem(0, buildMediaItem(st, newTrack))
                 }
@@ -203,11 +225,16 @@ class StationViewModel(application: Application) : AndroidViewModel(application)
                 val msLeft = (endsAt * 1000).toLong() - System.currentTimeMillis()
                 maxOf(msLeft - SCHEDULE_AHEAD_MS, 5000L)
             } else NO_TIMING_DELAY
-            scheduleRetry(delayMs, isRetry = false)
+            if (keepGoing) scheduleRetry(delayMs, isRetry = false)
 
         } catch (e: Exception) {
+            // The server answers 429 when the recognition limit is reached
+            if (e is retrofit2.HttpException && e.code() == 429) {
+                _status.value = RecognitionStatus.RateLimit
+                return
+            }
             failureCount += 1
-            if (failureCount >= MAX_FAILURES) {
+            if (failureCount >= MAX_FAILURES || !keepGoing) {
                 _status.value = RecognitionStatus.Failed
                 return
             }
@@ -219,21 +246,6 @@ class StationViewModel(application: Application) : AndroidViewModel(application)
         recognizeJob = viewModelScope.launch {
             delay(delayMs)
             recognize(isRetry)
-        }
-    }
-
-    private fun fetchLyrics(track: Track) {
-        viewModelScope.launch {
-            _lyrics.value = null
-            _lyricsLoading.value = true
-            try {
-                _lyrics.value = ApiClient.api.getLyrics(
-                    track.title ?: "", track.artist ?: ""
-                ).lyrics
-            } catch (e: Exception) {
-                _lyrics.value = null
-            }
-            _lyricsLoading.value = false
         }
     }
 
@@ -261,7 +273,7 @@ class StationViewModel(application: Application) : AndroidViewModel(application)
                 val res = ApiClient.api.saveTrack(
                     SaveBody(track.title ?: "", track.artist ?: "", playlistId)
                 )
-                _saveStatus.value = if (res.saved) SaveStatus.Saved else SaveStatus.Error
+                _saveStatus.value = if (res.saved) SaveStatus.Saved else SaveStatus.NotFound
             } catch (e: Exception) {
                 _saveStatus.value = SaveStatus.Error
             }

@@ -23,11 +23,12 @@ android {
         // no IP to update if the tailnet address ever changes.
         // Was http://100.86.123.81:4173 — the Windows desktop, which only
         // ran the Vite dev server and no longer serves the API.
-        buildConfigField(
-            "String",
-            "BASE_URL",
-            "\"https://vasilije-thinkcentre-m910q.tail927dd9.ts.net/\""
-        )
+        // A test build can point elsewhere without editing this file, e.g. the
+        // emulator reaching a server on this computer:
+        //   gradlew assembleDebug -PradioBaseUrl=http://10.0.2.2:5190/
+        val baseUrl = (project.findProperty("radioBaseUrl") as String?)
+            ?: "https://vasilije-thinkcentre-m910q.tail927dd9.ts.net/"
+        buildConfigField("String", "BASE_URL", "\"$baseUrl\"")
     }
     buildFeatures { buildConfig = true }
     buildTypes {

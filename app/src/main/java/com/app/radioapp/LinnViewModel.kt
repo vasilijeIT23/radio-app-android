@@ -56,11 +56,11 @@ class LinnViewModel(application: Application) : AndroidViewModel(application) {
     private val _playStatus = MutableStateFlow(PlayStatus.Idle)
     val playStatus: StateFlow<PlayStatus> = _playStatus
 
-    private val _lyrics = MutableStateFlow<String?>(null)
-    val lyrics: StateFlow<String?> = _lyrics
-
-    private val _lyricsLoading = MutableStateFlow(false)
-    val lyricsLoading: StateFlow<Boolean> = _lyricsLoading
+    // Lyrics of the song on screen; a newer song cancels the older request
+    private val lyricsLoader = LyricsLoader(viewModelScope)
+    val lyrics: StateFlow<String?> = lyricsLoader.lyrics
+    val syncedLyrics: StateFlow<String?> = lyricsLoader.synced
+    val lyricsLoading: StateFlow<Boolean> = lyricsLoader.loading
 
     private var pollJob: Job? = null
     private var controller: MediaController? = null
@@ -99,7 +99,7 @@ class LinnViewModel(application: Application) : AndroidViewModel(application) {
         _currentCid.value = cid
         _loading.value = true
         _track.value = null
-        _lyrics.value = null
+        lyricsLoader.clear()
 
         loadRecentTracks(cid)
         loadRecentAll()
@@ -127,6 +127,12 @@ class LinnViewModel(application: Application) : AndroidViewModel(application) {
         return MediaItem.Builder().setUri(channel.stream_url).setMediaMetadata(metadata).build()
     }
 
+    /** Ask the server for the current song now, instead of waiting for the next check */
+    fun refreshNow() {
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch { pollLoop(_currentCid.value) }
+    }
+
     fun togglePlayback() {
         val c = controller ?: return
         if (c.isPlaying) {
@@ -142,12 +148,12 @@ class LinnViewModel(application: Application) : AndroidViewModel(application) {
         while (true) {
             try {
                 val newTrack = ApiClient.api.getLinnLive(cid)
-                val titleChanged = _track.value?.title != newTrack.title
+                val titleChanged = songKey(newTrack) != songKey(_track.value)
                 _track.value = newTrack
                 _loading.value = false
 
                 if (titleChanged) {
-                    fetchLyrics(newTrack)
+                    lyricsLoader.load(newTrack)
                     loadRecentTracks(cid)
                     _channels.value.find { it.id == cid }?.let { ch ->
                         controller?.replaceMediaItem(0, buildMediaItem(ch, newTrack))
@@ -179,21 +185,6 @@ class LinnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun fetchLyrics(track: Track) {
-        viewModelScope.launch {
-            _lyrics.value = null
-            _lyricsLoading.value = true
-            try {
-                _lyrics.value = ApiClient.api.getLyrics(
-                    track.title ?: "", track.artist ?: ""
-                ).lyrics
-            } catch (e: Exception) {
-                _lyrics.value = null
-            }
-            _lyricsLoading.value = false
-        }
-    }
-
     // ── Spotify actions ─────────────────────────────────────────────
     fun prepareSaveDialog() {
         viewModelScope.launch {
@@ -218,7 +209,7 @@ class LinnViewModel(application: Application) : AndroidViewModel(application) {
                 val res = ApiClient.api.saveTrack(
                     SaveBody(track.title ?: "", track.artist ?: "", playlistId)
                 )
-                _saveStatus.value = if (res.saved) SaveStatus.Saved else SaveStatus.Error
+                _saveStatus.value = if (res.saved) SaveStatus.Saved else SaveStatus.NotFound
             } catch (e: Exception) {
                 _saveStatus.value = SaveStatus.Error
             }
