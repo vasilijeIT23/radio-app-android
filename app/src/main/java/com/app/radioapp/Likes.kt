@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
@@ -233,8 +232,6 @@ fun openSpotify(context: Context, uri: String): Boolean = try {
 
 private const val HEART_PATH = "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
 private const val PLAY_PATH = "M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"
-// A radio with its aerial, drawn with lines like the web's
-private const val RADIO_PATH = "M5 9h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM6.5 13h4M6.5 17h4M7 9l11-5M18 15a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0z"
 
 private fun icon(name: String, path: String, filled: Boolean) =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(
@@ -242,14 +239,12 @@ private fun icon(name: String, path: String, filled: Boolean) =
         fill = if (filled) SolidColor(Color.Black) else null,
         stroke = if (filled) null else SolidColor(Color.Black),
         strokeLineWidth = if (filled) 0f else 2f,
-        strokeLineCap = StrokeCap.Round,
         strokeLineJoin = StrokeJoin.Round,
     ).build()
 
 val HeartFilled = icon("HeartFilled", HEART_PATH, filled = true)
 val HeartOutline = icon("HeartOutline", HEART_PATH, filled = false)
 val PlayIcon = icon("Play", PLAY_PATH, filled = true)
-val RadioIcon = icon("Radio", RADIO_PATH, filled = false)
 
 /**
  * The heart: likes the song, or unlikes it if it is liked. stationId and

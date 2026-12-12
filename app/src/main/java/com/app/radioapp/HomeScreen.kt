@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -142,9 +141,8 @@ private fun RadioCard(title: String, containerColor: Color, onClick: () -> Unit)
 }
 
 /**
- * The bar at the bottom: Radios and Liked. The open tab is in the primary
- * colour with a short bar on its top edge. Sideways it is lower, the icon
- * beside the name.
+ * The bar at the bottom: Radios and Liked, in words. The open tab is in the
+ * primary colour with a short bar on its top edge. Sideways it is lower.
  */
 @Composable
 private fun HomeDock(tab: HomeTab, sideways: Boolean, onPick: (HomeTab) -> Unit) {
@@ -155,17 +153,13 @@ private fun HomeDock(tab: HomeTab, sideways: Boolean, onPick: (HomeTab) -> Unit)
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(if (sideways) 48.dp else 64.dp)
+                .height(if (sideways) 44.dp else 56.dp)
                 .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.Center
         ) {
             HomeTab.entries.forEach { t ->
                 val on = t == tab
                 val color = if (on) cs.primary else cs.onSurfaceVariant
-                val icon = when (t) {
-                    HomeTab.Radios -> RadioIcon
-                    HomeTab.Liked -> if (on) HeartFilled else HeartOutline
-                }
                 Box(
                     Modifier
                         .weight(1f)
@@ -183,17 +177,7 @@ private fun HomeDock(tab: HomeTab, sideways: Boolean, onPick: (HomeTab) -> Unit)
                                 .background(cs.primary)
                         )
                     }
-                    if (sideways) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
-                            MonoText(t.label, 11.sp, color, spacing = 1.1.sp)
-                        }
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
-                            MonoText(t.label, 11.sp, color, spacing = 1.1.sp)
-                        }
-                    }
+                    MonoText(t.label, 13.sp, color, bold = true, spacing = 1.6.sp)
                 }
             }
         }

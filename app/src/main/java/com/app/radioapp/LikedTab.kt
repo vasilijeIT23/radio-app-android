@@ -16,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,20 +31,17 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-private val Clock = DateTimeFormatter.ofPattern("HH:mm", Locale.UK)
 private val DayThisYear = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
 private val DayOtherYear = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.UK)
 
-private class LoggedSong(val song: LikedSong, val time: String)
-private class LoggedDay(val date: LocalDate, val songs: List<LoggedSong>)
+private class LoggedDay(val date: LocalDate, val songs: List<LikedSong>)
 
 /** Newest first, one group per day, in the phone's time zone */
 private fun byDay(songs: List<LikedSong>): List<LoggedDay> {
     val zone = ZoneId.systemDefault()
     return songs
         .sortedByDescending { it.liked_at }
-        .map { it to Instant.ofEpochMilli((it.liked_at * 1000).toLong()).atZone(zone) }
-        .groupBy({ it.second.toLocalDate() }, { LoggedSong(it.first, Clock.format(it.second)) })
+        .groupBy { Instant.ofEpochMilli((it.liked_at * 1000).toLong()).atZone(zone).toLocalDate() }
         .map { (date, list) -> LoggedDay(date, list) }
 }
 
@@ -57,9 +53,9 @@ private fun dayName(date: LocalDate, today: LocalDate): String = when (ChronoUni
 }
 
 /**
- * The Liked tab of the home screen: every liked song, day by day, with the
- * time it was liked and where it was heard. Tap a song to play it on Spotify;
- * its heart unlikes it. headerEnd goes at the end of the header.
+ * The Liked tab of the home screen: every liked song, day by day. Tap a song
+ * to play it on Spotify; its heart unlikes it. Where each was heard is kept
+ * with it, but not shown for now. headerEnd goes at the end of the header.
  */
 @Composable
 fun LikedTab(headerEnd: @Composable RowScope.() -> Unit = {}) {
@@ -139,9 +135,9 @@ fun LikedTab(headerEnd: @Composable RowScope.() -> Unit = {}) {
                         .background(cs.surfaceContainer)
                         .border(1.dp, cs.outlineVariant, ButtonShape)
                 ) {
-                    day.songs.forEachIndexed { i, logged ->
+                    day.songs.forEachIndexed { i, song ->
                         if (i > 0) HorizontalDivider(color = cs.outlineVariant)
-                        key(logged.song.id) { LogRow(logged) }
+                        key(song.id) { LogRow(song) }
                     }
                 }
             }
@@ -168,12 +164,11 @@ fun LikedTab(headerEnd: @Composable RowScope.() -> Unit = {}) {
     }
 }
 
-/** One line of the log: when, the song, where it was heard, and the heart */
+/** One line of the log: the cover, title and artist, and the heart */
 @Composable
-private fun LogRow(logged: LoggedSong) {
+private fun LogRow(song: LikedSong) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val song = logged.song
     val track = song.asTrack()
     // A small picture: no "Not on Spotify" written on it, the ♪ instead
     val picture = track.copy(spotify_status = null)
@@ -185,53 +180,20 @@ private fun LogRow(logged: LoggedSong) {
                 .clickable(enabled = song.track_uri != null, onClickLabel = "Play on Spotify") { Likes.play(context, song) }
                 .padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            MonoText(logged.time, 11.sp, cs.onSurfaceVariant, modifier = Modifier.width(40.dp))
             Cover(picture, Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)), noteSize = 16.sp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     song.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = cs.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                ArtistAndPlace(song.artist.orEmpty(), song.station_name)
+                if (!song.artist.isNullOrBlank()) {
+                    Text(song.artist, fontSize = 13.sp, color = cs.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         LikeButton(track, song.station_id, song.station_name, size = 46.dp, outlined = false)
-    }
-}
-
-/**
- * The artist, then where the song was heard in a small box. The artist is
- * kept whole unless it is longer than the line less a little for the box;
- * the box gets what room is left.
- */
-@Composable
-private fun ArtistAndPlace(artist: String, place: String?) {
-    val cs = MaterialTheme.colorScheme
-    Layout(
-        content = {
-            Text(artist, fontSize = 13.sp, color = cs.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!place.isNullOrBlank()) {
-                MonoText(
-                    place, 8.5.sp, cs.onSurfaceVariant, spacing = 0.7.sp,
-                    modifier = Modifier
-                        .border(1.dp, cs.outlineVariant, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                )
-            }
-        }
-    ) { parts, c ->
-        val gap = 6.dp.roundToPx()
-        val reserve = if (parts.size > 1) 60.dp.roundToPx() else 0
-        val loose = c.copy(minWidth = 0)
-        val a = parts[0].measure(loose.copy(maxWidth = (c.maxWidth - reserve).coerceAtLeast(0)))
-        val p = parts.getOrNull(1)?.measure(loose.copy(maxWidth = (c.maxWidth - a.width - gap).coerceAtLeast(0)))
-        val height = maxOf(a.height, p?.height ?: 0)
-        layout(c.maxWidth, height) {
-            a.place(0, (height - a.height) / 2)
-            p?.place(a.width + if (a.width > 0) gap else 0, (height - p.height) / 2)
-        }
     }
 }
 
