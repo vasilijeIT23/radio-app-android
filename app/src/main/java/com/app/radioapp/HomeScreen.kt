@@ -3,6 +3,7 @@ package com.app.radioapp
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -30,6 +33,9 @@ import androidx.compose.ui.unit.sp
 
 private val HubCardColor    = Color(0xFF7A1F14)  // muted red — FIP / France Musique / Radio Paradise / SomaFM / Linn
 private val SingleCardColor = Color(0xFF7A5C12)  // muted amber — standalone stations
+
+// The standalone stations that have a logo; the others show their first letters
+private val StationLogos = mapOf("BEOGRAD_202" to R.drawable.radio_beograd202)
 
 private enum class HomeTab(val label: String) { Radios("Radios"), Liked("Liked") }
 
@@ -80,13 +86,13 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item { AppHeader("Radio", onBack = null, logoColor = cs.onBackground, trailing = connect) }
-                        item { RadioCard(FIP_BRAND.name, HubCardColor, onSelectFip) }
-                        item { RadioCard(FRANCE_MUSIQUE_BRAND.name, HubCardColor, onSelectFranceMusique) }
-                        item { RadioCard("Radio Paradise", HubCardColor, onSelectRp) }
-                        item { RadioCard("SomaFM", HubCardColor, onSelectSoma) }
-                        item { RadioCard("Linn", HubCardColor, onSelectLinn) }
+                        item { RadioCard(FIP_BRAND.name, R.drawable.radio_fip, HubCardColor, onSelectFip) }
+                        item { RadioCard(FRANCE_MUSIQUE_BRAND.name, R.drawable.radio_francemusique, HubCardColor, onSelectFranceMusique) }
+                        item { RadioCard("Radio Paradise", R.drawable.radio_radioparadise, HubCardColor, onSelectRp) }
+                        item { RadioCard("SomaFM", R.drawable.radio_somafm, HubCardColor, onSelectSoma) }
+                        item { RadioCard("Linn", R.drawable.radio_linn, HubCardColor, onSelectLinn) }
                         items(stations, key = { it.id }) { s ->
-                            RadioCard(s.name, SingleCardColor) { onSelectStation(s.id) }
+                            RadioCard(s.name, StationLogos[s.id], SingleCardColor) { onSelectStation(s.id) }
                         }
                     }
                     HomeTab.Liked -> LikedTab(headerEnd = connect)
@@ -116,19 +122,21 @@ private fun ConnectSpotify() {
     )
 }
 
-/** A radio: just its name */
+/** A radio: its logo on the left, then its name */
 @Composable
-private fun RadioCard(title: String, containerColor: Color, onClick: () -> Unit) {
-    Box(
+private fun RadioCard(title: String, logo: Int?, containerColor: Color, onClick: () -> Unit) {
+    Row(
         Modifier
             .fillMaxWidth()
             .height(72.dp)
             .clip(ButtonShape)
             .background(containerColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp),
-        contentAlignment = Alignment.CenterStart
+            .padding(start = 12.dp, end = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        RadioLogo(title, logo)
         Text(
             title,
             fontSize = 19.sp,
@@ -137,6 +145,20 @@ private fun RadioCard(title: String, containerColor: Color, onClick: () -> Unit)
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+/** A radio's logo, or the first letters of its name when there is none */
+@Composable
+private fun RadioLogo(title: String, logo: Int?) {
+    val box = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp))
+    if (logo != null) {
+        Image(painterResource(logo), contentDescription = null, modifier = box, contentScale = ContentScale.Crop)
+        return
+    }
+    val letters = title.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }
+    Box(box.background(Color.Black.copy(alpha = 0.25f)), contentAlignment = Alignment.Center) {
+        MonoText(letters, 15.sp, Color.White.copy(alpha = 0.8f), bold = true)
     }
 }
 

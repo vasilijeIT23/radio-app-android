@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,7 +18,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -187,20 +185,7 @@ private fun StationChip(
                 contentScale = ContentScale.Crop
             )
         }
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            MonoText(name, 12.sp, textColor, bold = true, spacing = 0.6.sp)
-            Text(
-                // A blank line when there is no song, so every chip is the same
-                lastTrack?.let { listOfNotNull(it.artist, it.title).joinToString(" — ") } ?: " ",
-                color = textColor,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        // Just the name: the last song's cover is behind it, its name isn't shown
+        MonoText(name, 12.sp, textColor, Modifier.padding(horizontal = 10.dp), bold = true, spacing = 0.6.sp)
     }
 }
